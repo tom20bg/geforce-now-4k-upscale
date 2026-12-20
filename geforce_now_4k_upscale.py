@@ -77,6 +77,21 @@ class XEvent(C.Union):
     _fields_ = [("type", C.c_int), ("pad", C.c_long * 24)]
 
 
+class XErrorEvent(C.Structure):
+    _fields_ = [
+        ("type", C.c_int),
+        ("display", C.c_void_p),
+        ("resourceid", C.c_ulong),
+        ("serial", C.c_ulong),
+        ("error_code", C.c_ubyte),
+        ("request_code", C.c_ubyte),
+        ("minor_code", C.c_ubyte),
+    ]
+
+
+XErrorHandler = C.CFUNCTYPE(C.c_int, C.c_void_p, C.POINTER(XErrorEvent))
+
+
 class XTransform(C.Structure):
     _fields_ = [("matrix", (C.c_int32 * 3) * 3)]
 
@@ -189,6 +204,7 @@ class X11App:
         self.xcomposite = None
         self.composite_available = False
         self.composite_redirected = False
+        self.composite_subwindows_redirected = False
         self.redirected_window = None
         self.output_width = args.output_width
         self.output_height = args.output_height
@@ -397,6 +413,9 @@ class X11App:
         )
         self.XFlush = self._bind(x, "XFlush", C.c_int, [C.c_void_p])
         self.XSync = self._bind(x, "XSync", C.c_int, [C.c_void_p, C.c_int])
+        self.XSetErrorHandler = self._bind(
+            x, "XSetErrorHandler", C.c_void_p, [C.c_void_p]
+        )
         self.XPending = self._bind(x, "XPending", C.c_int, [C.c_void_p])
         self.XNextEvent = self._bind(
             x, "XNextEvent", C.c_int, [C.c_void_p, C.POINTER(XEvent)]
@@ -700,17 +719,66 @@ class X11App:
         self.source_size = None
 
     def release_composite_redirect(self) -> None:
-        if not self.composite_redirected or self.redirected_window is None:
+        if self.redirected_window is None:
             return
         window = self.redirected_window
-        self.XCompositeUnredirectSubwindows(
-            self.display, window, COMPOSITE_REDIRECT_MANUAL
-        )
-        self.XCompositeUnredirectWindow(
-            self.display, window, COMPOSITE_REDIRECT_MANUAL
-        )
-        self.composite_redirected = False
+        if self.composite_subwindows_redirected:
+            self.XCompositeUnredirectSubwindows(
+                self.display, window, COMPOSITE_REDIRECT_MANUAL
+            )
+            self.composite_subwindows_redirected = False
+        if self.composite_redirected:
+            self.XCompositeUnredirectWindow(
+                self.display, window, COMPOSITE_REDIRECT_MANUAL
+            )
+            self.composite_redirected = False
         self.redirected_window = None
+
+    def _composite_call(self, function, *args):
+        self.XSync(self.display, 0)
+        errors = []
+
+        @XErrorHandler
+        def handle_error(display, event):
+            error = event.contents
+            errors.append((error.error_code, error.request_code, error.minor_code))
+            return 0
+
+        previous = self.XSetErrorHandler(C.cast(handle_error, C.c_void_p))
+        try:
+            result = function(*args)
+            self.XSync(self.display, 0)
+        finally:
+            self.XSetErrorHandler(previous)
+        return result, errors
+
+    @staticmethod
+    def _xerror_detail(errors) -> str:
+        return "; ".join(
+            f"code {code}, requête {request}/{minor}"
+            for code, request, minor in errors
+        ) or "erreur inconnue"
+
+    def _redirect_composite(self, window: int) -> list:
+        _, window_errors = self._composite_call(
+            self.XCompositeRedirectWindow,
+            self.display,
+            window,
+            COMPOSITE_REDIRECT_MANUAL,
+        )
+        if window_errors:
+            return window_errors
+        self.composite_redirected = True
+        self.redirected_window = window
+        _, subwindow_errors = self._composite_call(
+            self.XCompositeRedirectSubwindows,
+            self.display,
+            window,
+            COMPOSITE_REDIRECT_MANUAL,
+        )
+        if not subwindow_errors:
+            self.composite_subwindows_redirected = True
+        return subwindow_errors
 
     def create_source_picture(self, size) -> None:
         if size[2] == 32:
@@ -744,20 +812,36 @@ class X11App:
                 f"La profondeur de couleur {info.depth} de la source n’est pas prise en charge."
             )
         size = (info.width, info.height, info.depth)
+        errors = []
         if not self.composite_redirected:
-            self.XCompositeRedirectWindow(
-                self.display, info.window_id, COMPOSITE_REDIRECT_MANUAL
+            pixmap, errors = self._composite_call(
+                self.XCompositeNameWindowPixmap, self.display, info.window_id
             )
-            self.XCompositeRedirectSubwindows(
-                self.display, info.window_id, COMPOSITE_REDIRECT_MANUAL
+            if not pixmap or errors:
+                redirect_errors = self._redirect_composite(info.window_id)
+                if redirect_errors:
+                    pixmap, name_errors = self._composite_call(
+                        self.XCompositeNameWindowPixmap,
+                        self.display,
+                        info.window_id,
+                    )
+                    errors = [*errors, *redirect_errors, *name_errors]
+                    if pixmap and not name_errors:
+                        errors = []
+                else:
+                    pixmap, errors = self._composite_call(
+                        self.XCompositeNameWindowPixmap,
+                        self.display,
+                        info.window_id,
+                    )
+        else:
+            pixmap, errors = self._composite_call(
+                self.XCompositeNameWindowPixmap, self.display, info.window_id
             )
-            self.XSync(self.display, 0)
-            self.composite_redirected = True
-            self.redirected_window = info.window_id
-        pixmap = self.XCompositeNameWindowPixmap(self.display, info.window_id)
-        if not pixmap:
+        if not pixmap or errors:
             raise RuntimeError(
-                "XComposite ne fournit pas de pixmap pour la fenêtre source."
+                "XComposite ne fournit pas de pixmap pour la fenêtre source "
+                f"({self._xerror_detail(errors)})."
             )
         if self.pixmap == pixmap and self.source_size == size and self.source_picture:
             return
