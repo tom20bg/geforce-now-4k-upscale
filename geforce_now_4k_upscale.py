@@ -11,6 +11,7 @@ from typing import List, Optional, Sequence
 ALL_PLANES = (1 << (C.sizeof(C.c_ulong) * 8)) - 1
 Z_PIXMAP = 2
 PICT_OP_SRC = 1
+PICT_STANDARD_ARGB32 = 0
 KEY_PRESS_MASK = 1 << 0
 EXPOSURE_MASK = 1 << 1
 STRUCTURE_NOTIFY_MASK = 1 << 17
@@ -131,6 +132,10 @@ def positive_float(value: str) -> float:
     if parsed <= 0:
         raise argparse.ArgumentTypeError("la valeur doit être positive")
     return parsed
+
+
+def is_supported_depth(depth: int, default_depth: int) -> bool:
+    return depth in (default_depth, 32)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -404,6 +409,9 @@ class X11App:
         r = self.xrender
         self.XRenderFindVisualFormat = self._bind(
             r, "XRenderFindVisualFormat", C.c_void_p, [C.c_void_p, C.c_void_p]
+        )
+        self.XRenderFindStandardFormat = self._bind(
+            r, "XRenderFindStandardFormat", C.c_void_p, [C.c_void_p, C.c_int]
         )
         self.XRenderCreatePicture = self._bind(
             r,
@@ -705,8 +713,16 @@ class X11App:
         self.redirected_window = None
 
     def create_source_picture(self, size) -> None:
+        if size[2] == 32:
+            source_format = self.XRenderFindStandardFormat(
+                self.display, PICT_STANDARD_ARGB32
+            )
+        else:
+            source_format = self.render_format
+        if not source_format:
+            raise RuntimeError("Le format XRender de la source est introuvable.")
         self.source_picture = self.XRenderCreatePicture(
-            self.display, self.pixmap, self.render_format, 0, None
+            self.display, self.pixmap, source_format, 0, None
         )
         if not self.source_picture:
             raise RuntimeError("Impossible de créer la picture XRender source.")
@@ -723,7 +739,7 @@ class X11App:
     def prepare_composite_source(self, info: WindowInfo) -> None:
         if self.redirected_window not in (None, info.window_id):
             self.release_composite_redirect()
-        if info.depth != self.default_depth:
+        if not is_supported_depth(info.depth, self.default_depth):
             raise RuntimeError(
                 f"La profondeur de couleur {info.depth} de la source n’est pas prise en charge."
             )
@@ -757,7 +773,7 @@ class X11App:
         size = (info.width, info.height, info.depth)
         if self.pixmap and self.source_size == size:
             return
-        if info.depth != self.default_depth:
+        if not is_supported_depth(info.depth, self.default_depth):
             raise RuntimeError(
                 f"La profondeur de couleur {info.depth} de la source n’est pas prise en charge."
             )

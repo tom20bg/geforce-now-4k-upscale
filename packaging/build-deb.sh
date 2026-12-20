@@ -4,7 +4,7 @@ set -eu
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 output_dir=${1:-"$repo_root/dist"}
 package=geforce-now-4k-upscale
-version=0.1.0
+version=0.1.1
 build_dir=$(mktemp -d)
 trap 'rm -rf "$build_dir"' EXIT
 stage="$build_dir/$package"

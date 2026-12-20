@@ -61,6 +61,17 @@ class ArgumentTests(unittest.TestCase):
         self.assertTrue(args.no_composite)
 
 
+class DepthTests(unittest.TestCase):
+    def test_default_depth_is_supported(self):
+        self.assertTrue(upscale.is_supported_depth(24, 24))
+
+    def test_argb32_depth_is_supported(self):
+        self.assertTrue(upscale.is_supported_depth(32, 24))
+
+    def test_unsupported_depth_is_rejected(self):
+        self.assertFalse(upscale.is_supported_depth(16, 24))
+
+
 class TransformTests(unittest.TestCase):
     def test_downscale_by_two(self):
         transform = upscale.make_scale_transform(1920, 1080, 3840, 2160)

@@ -8,6 +8,7 @@ Prototype d’upscaling local pour Linux Mint sous **X11**.
 
 - capture d’une fenêtre X11, notamment une fenêtre dont le titre contient `GeForce NOW` ;
 - capture hors écran avec XComposite pour permettre à la sortie de recouvrir la source ;
+- prise en charge des sources X11 24 bits et 32 bits (ARGB) ;
 - réaffichage redimensionné en 3840×2160 par défaut ;
 - filtre XRender `bilinear` ou `nearest` ;
 - liste des fenêtres pour retrouver l’identifiant de la source ;
@@ -80,7 +81,7 @@ Construisez le paquet `.deb` avec `dpkg-deb` :
 
 ```bash
 ./packaging/build-deb.sh /tmp/geforce-deb
-sudo apt install /tmp/geforce-deb/geforce-now-4k-upscale_0.1.0_all.deb
+sudo apt install /tmp/geforce-deb/geforce-now-4k-upscale_0.1.1_all.deb
 ```
 
 Le paquet installe la commande `geforce-now-4k-upscale` et ses dépendances Linux Mint.
