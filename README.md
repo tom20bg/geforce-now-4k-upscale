@@ -74,6 +74,17 @@ Pour un test sur un écran 1080p, réduisez la sortie :
 
 Appuyez sur **Échap** dans la fenêtre de sortie ou fermez-la pour quitter.
 
+## Paquet Debian
+
+Construisez le paquet `.deb` avec `dpkg-deb` :
+
+```bash
+./packaging/build-deb.sh /tmp/geforce-deb
+sudo apt install /tmp/geforce-deb/geforce-now-4k-upscale_0.1.0_all.deb
+```
+
+Le paquet installe la commande `geforce-now-4k-upscale` et ses dépendances Linux Mint.
+
 ## Limites
 
 - Ce prototype fonctionne uniquement sous X11, pas sous Wayland.
